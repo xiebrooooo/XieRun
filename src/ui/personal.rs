@@ -112,7 +112,10 @@ pub fn stats(app: &App) -> Option<PersonalStats> {
     };
     let s = &info.summary;
     let c = &info.completed;
-    let goal = num(s, &["semesterGoal"]).or_else(|| num(c, &["semesterGoal"]))?;
+    // 两个接口给的 semesterGoal 不一致（一个常为 0），取较大的那个
+    let g1 = num(s, &["semesterGoal"]).unwrap_or(0.0);
+    let g2 = num(c, &["semesterGoal"]).unwrap_or(0.0);
+    let goal = g1.max(g2);
     if goal <= 0.0 {
         return None;
     }

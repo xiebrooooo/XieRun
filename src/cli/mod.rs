@@ -39,6 +39,9 @@ fn usage() {
                 自动连接最近的不同连通分量，并记录新增连接
   network-validate --network <osm> [--points <json>] [--point-frame auto|bd09|gcj02|wgs84] [--snap-m 30] [--out <json>]
                 校验路网连通性、打卡点吸附距离与可规划性
+  route-build [--dist 米] [--rugged 0-1] [--seed n] [--points <json>] [--out <osm>]
+                                            按 checkpoints.json 打卡点生成闭环路网
+                                            （写 route.osm WGS84 + route.outline BD-09，更新 config.osm_path）
   template --file <GPX/JSON>                本地读取真实记录，分析海拔（不会上传）
   track-sample [--dist m] [--dur s] [--seed n] [--route legacy|road]
                [--points <点位json>] [--net <osm>] [--out <file>]

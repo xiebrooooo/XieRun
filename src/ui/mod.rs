@@ -312,6 +312,7 @@ impl App {
             popup: None,
             ai_confirm: None,
             tab: 0,
+            // 隐藏页兜底
             run_page: run::RunPage {
                 net_version: 0,
                 dist_min: config.dist_min,

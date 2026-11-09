@@ -27,6 +27,11 @@ pub const NAV: [(&str, &str); 9] = [
 ];
 
 /// 柔和投影。
+/// 导航项是否显示。AI 运动（索引 1）本版隐藏，但保留代码与 tab 编号。
+pub fn nav_visible(index: usize) -> bool {
+    index != 1
+}
+
 pub fn shadow(blur: f32, y: f32, alpha: u8) -> egui::epaint::Shadow {
     theme::shadow(blur, y, alpha)
 }
@@ -120,6 +125,9 @@ pub fn nav_bar(ui: &mut egui::Ui, selected: &mut usize) -> Vec<egui::Response> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = spacing;
         for (index, (label, _)) in NAV.into_iter().enumerate() {
+            if !nav_visible(index) {
+                continue;
+            }
             let active = *selected == index;
             let text = egui::RichText::new(label).strong().color(if active {
                 Color32::WHITE
@@ -260,6 +268,9 @@ impl App {
                 );
                 ui.add_space(6.0);
                 for index in 0..NAV.len() {
+                    if !nav_visible(index) {
+                        continue;
+                    }
                     nav_item(ui, index, &mut self.tab, compact);
                     ui.add_space(2.0);
                 }

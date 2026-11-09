@@ -25,6 +25,7 @@ pub fn dispatch(args: Vec<String>) -> i32 {
         "obs-get" => cmd_obs_get(&rest),
         "obs-sample" => cmd_obs_sample(&rest),
         "track-sample" => cmd_track_sample(&rest),
+        "route-build" => cmd_route_build(&rest),
         "probe" => cmd_probe(&rest),
         "network-build" => cmd_network_build(&rest),
         "network-edit" => cmd_network_edit(&rest),
@@ -1358,6 +1359,128 @@ fn cmd_update(rest: &[&str]) -> i32 {
     }
 }
 
+/// 按 checkpoints.json 的打卡点生成路网（route.osm WGS84 + route.outline BD-09）。
+///
+/// 用法：route-build [--dist 米] [--rugged 0-1] [--seed n]
+///                   [--points <checkpoints.json>] [--out <osm>]
+fn cmd_route_build(rest: &[&str]) -> i32 {
+    let flags = parse_flags(rest);
+    let dist_m: f64 = get(&flags, "dist")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3500.0);
+    let rugged: f64 = get(&flags, "rugged")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.6_f64)
+        .clamp(0.0, 1.0);
+    let seed: u64 = get(&flags, "seed")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20261109);
+    let dir = crate::platform::data_dir();
+    let cp_path = get(&flags, "points")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| dir.join("checkpoints.json"));
+    let text = match std::fs::read_to_string(&cp_path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("读取 {} 失败: {e}", cp_path.display());
+            return 1;
+        }
+    };
+    let json: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{} 不是合法 JSON: {e}", cp_path.display());
+            return 1;
+        }
+    };
+    let points: Vec<(f64, f64)> = json
+        .get("points")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let lat = p.get("lat")?.as_f64()?;
+                    let lon = p.get("lon")?.as_f64()?;
+                    Some((lat, lon))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if points.is_empty() {
+        eprintln!("{} 里没有可用点位", cp_path.display());
+        return 1;
+    }
+    println!(
+        "打卡点 {} 个，目标 {:.0} m，崎岖度 {:.2}，seed {}",
+        points.len(),
+        dist_m,
+        rugged,
+        seed
+    );
+    let route = match crate::track::auto_route::build_auto_route(&points, &[], dist_m, rugged, seed)
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("生成失败: {e}");
+            return 1;
+        }
+    };
+    println!(
+        "环线 {} 点 · {:.0} m · {:.2} 圈",
+        route.base_lap.len(),
+        route.length_m,
+        route.laps
+    );
+    let out_osm = get(&flags, "out")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| dir.join("route.osm"));
+    // 写 OSM（WGS84）
+    let mut xml = String::with_capacity(route.base_lap.len() * 90 + 512);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\" generator=\"XieRun\">\n");
+    for (i, (lat, lon)) in route.base_lap.iter().enumerate() {
+        let (wlat, wlon) = crate::track::geom::bd09_to_wgs84(*lat, *lon);
+        xml.push_str(&format!(
+            "  <node id=\"{}\" lat=\"{:.8}\" lon=\"{:.8}\"/>\n",
+            i + 1,
+            wlat,
+            wlon
+        ));
+    }
+    xml.push_str("  <way id=\"1\">\n");
+    for i in 0..route.base_lap.len() {
+        xml.push_str(&format!("    <nd ref=\"{}\"/>\n", i + 1));
+    }
+    xml.push_str("    <nd ref=\"1\"/>\n    <tag k=\"highway\" v=\"footway\"/>\n    <tag k=\"name\" v=\"XieRun 打卡点环线\"/>\n  </way>\n</osm>\n");
+    if let Err(e) = std::fs::write(&out_osm, &xml) {
+        eprintln!("写入 {} 失败: {e}", out_osm.display());
+        return 1;
+    }
+    // route.outline（BD-09，与 OSM 同目录）
+    let outline_path = out_osm
+        .parent()
+        .map(|p| p.join("route.outline"))
+        .unwrap_or_else(|| dir.join("route.outline"));
+    let mut ol = String::new();
+    for (lat, lon) in route.base_lap.iter() {
+        ol.push_str(&format!("{:.8},{:.8}\n", lat, lon));
+    }
+    let _ = std::fs::write(&outline_path, ol);
+    // 更新 config.osm_path
+    let mut cfg = crate::api::model::load_config();
+    cfg.osm_path = out_osm.to_string_lossy().to_string();
+    crate::api::model::save_config(&cfg).ok();
+    println!(
+        "已写入 {} (+ {})，config.osm_path 已更新",
+        out_osm.display(),
+        outline_path.display()
+    );
+    if let Some(first) = route.base_lap.first() {
+        let (wlat, wlon) = crate::track::geom::bd09_to_wgs84(first.0, first.1);
+        println!("首节点 WGS84=({wlat:.6},{wlon:.6})");
+    }
+    0
+}
+
 fn cmd_network_build(rest: &[&str]) -> i32 {
     let flags = parse_flags(rest);
     let Some(tracks) = get(&flags, "tracks") else {
@@ -1534,3 +1657,4 @@ fn cmd_network_validate(rest: &[&str]) -> i32 {
         }
     }
 }
+
